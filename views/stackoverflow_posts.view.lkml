@@ -58,6 +58,7 @@ view: stackoverflow_posts {
   }
 
   dimension: id {
+    primary_key: yes
     type: number
     description: "Post ID"
     sql: ${TABLE}.id ;;

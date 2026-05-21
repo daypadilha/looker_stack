@@ -24,6 +24,7 @@ view: tags {
   }
 
   dimension: id {
+    primary_key: yes
     type: number
     description: "Tag ID"
     sql: ${TABLE}.id ;;

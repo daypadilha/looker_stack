@@ -45,6 +45,7 @@ view: users {
   }
 
   dimension: id {
+    primary_key: yes
     type: number
     description: "User ID"
     sql: ${TABLE}.id ;;
