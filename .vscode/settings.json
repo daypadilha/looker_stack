@@ -1,0 +1,7 @@
+{
+    "looker.instanceURL": "https://b6081df0-c210-40ff-ad22-477d75957d08.looker.app",
+    "looker.clientId": "8by4MHsQbs8cbSPc6jSk",
+    "looker.clientSecret": "kx74HF8BWtsc2B2C7XkPrhk7",
+    "looker.projectId": "stackoverflow",
+    "looker.skillsInstallPath": ".agents/skills"
+}

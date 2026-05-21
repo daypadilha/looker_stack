@@ -13,7 +13,8 @@ view: badges {
 
   dimension: class {
     type: number
-    description: "Badge class"
+    label: "Classe"
+    description: "Classe da medalha"
     sql: ${TABLE}.class ;;
   }
   # Dates and timestamps can be represented in Looker using a dimension group of type: time.
@@ -21,36 +22,43 @@ view: badges {
 
   dimension_group: date {
     type: time
-    description: "Date the badge was awarded"
+    label: "Data"
+    description: "Data em que a medalha foi concedida"
     timeframes: [raw, time, date, week, month, quarter, year]
     sql: ${TABLE}.date ;;
   }
 
   dimension: id {
     type: number
-    description: "Badge ID"
+    label: "ID da Medalha"
+    description: "ID da medalha"
     sql: ${TABLE}.id ;;
   }
 
   dimension: name {
     type: string
-    description: "Badge Name"
+    label: "Nome da Medalha"
+    description: "Nome da medalha"
     sql: ${TABLE}.name ;;
   }
 
   dimension: tag_based {
     type: yesno
-    description: "Is the badge tag-based?"
+    label: "Baseado em Tag?"
+    description: "Indica se a medalha é baseada em tag"
     sql: ${TABLE}.tag_based ;;
   }
 
   dimension: user_id {
     type: number
-    description: "User ID"
+    label: "ID do Usuário"
+    description: "ID do usuário"
     sql: ${TABLE}.user_id ;;
   }
   measure: count {
     type: count
+    label: "Quantidade"
+    description: "Quantidade total de medalhas"
     drill_fields: [name]
   }
 }
