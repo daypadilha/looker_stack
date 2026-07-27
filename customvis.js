@@ -6,27 +6,30 @@ looker.plugins.visualizations.add({
   // via `registerOptions`, since we don't know the metrics up front.
   // ------------------------------------------------------------------
   options: {
-    default_color: {
-      type: "array",
-      label: "Default Bar Color",
-      display: "color",
-      default: ["#4285F4"],
-      section: "Style",
+
+    // ---- Layout ----
+    orientation: {
+      type: "string",
+      label: "Orientation",
+      display: "select",
+      values: [
+        { "Vertical (column) bars": "vertical" },
+        { "Horizontal bars": "horizontal" }
+      ],
+      default: "vertical",
+      section: "Layout",
       order: 1
     },
-    show_legend: {
-      type: "boolean",
-      label: "Show Legend",
-      default: true,
-      section: "Style",
+    chart_height: {
+      type: "number",
+      label: "Chart Length (px)",
+      display: "range",
+      min: 150,
+      max: 1200,
+      step: 10,
+      default: 400,
+      section: "Layout",
       order: 2
-    },
-    show_labels: {
-      type: "boolean",
-      label: "Show Value Labels",
-      default: true,
-      section: "Style",
-      order: 3
     },
     bar_gap: {
       type: "number",
@@ -35,8 +38,58 @@ looker.plugins.visualizations.add({
       min: 0,
       max: 80,
       default: 30,
-      section: "Style",
+      section: "Layout",
+      order: 3
+    },
+
+    // ---- Axes / Legend ----
+    show_x_axis: {
+      type: "boolean",
+      label: "Show Dimension Axis Labels",
+      default: true,
+      section: "Axes",
+      order: 1
+    },
+    show_y_axis: {
+      type: "boolean",
+      label: "Show Value Axis (Gridlines + Labels)",
+      default: true,
+      section: "Axes",
+      order: 2
+    },
+    show_legend: {
+      type: "boolean",
+      label: "Show Color Legend",
+      default: true,
+      section: "Axes",
+      order: 3
+    },
+    show_labels: {
+      type: "boolean",
+      label: "Show Value Labels On Bars",
+      default: true,
+      section: "Axes",
       order: 4
+    },
+
+    // ---- Style ----
+    default_color: {
+      type: "array",
+      label: "Default Bar Color",
+      display: "color",
+      default: ["#4285F4"],
+      section: "Style",
+      order: 1
+    },
+
+    // ---- Advanced ----
+    advanced_json: {
+      type: "string",
+      label: "Advanced Config (JSON)",
+      display: "text",
+      placeholder: '{"chart_height": 500, "show_legend": false, "default_color": ["#EA4335"]}',
+      section: "Advanced",
+      order: 1
     }
   },
 
@@ -48,8 +101,8 @@ looker.plugins.visualizations.add({
 
     const style = document.createElement("style");
     style.innerHTML = `
-      .lkr-bar-vis { width: 100%; height: 100%; font-family: 'Google Sans', Roboto, Arial, sans-serif; position: relative; box-sizing: border-box; }
-      .lkr-bar-vis svg { width: 100%; height: 100%; overflow: visible; }
+      .lkr-bar-vis { width: 100%; height: 100%; font-family: 'Google Sans', Roboto, Arial, sans-serif; position: relative; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; }
+      .lkr-bar-vis svg { width: 100%; display: block; overflow: visible; }
       .lkr-bar-vis .bar { cursor: pointer; transition: opacity 0.15s ease; }
       .lkr-bar-vis .bar:hover { opacity: 0.75; }
       .lkr-bar-vis .axis-label { fill: #6b7280; font-size: 11px; }
@@ -65,6 +118,7 @@ looker.plugins.visualizations.add({
         padding: 4px 0 8px 0; font-size: 12px; color: #374151; }
       .lkr-legend-item { display: flex; align-items: center; gap: 5px; }
       .lkr-legend-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+      .lkr-config-error { color: #b3261e; font-size: 12px; padding: 4px 0; }
     `;
     element.appendChild(style);
 
@@ -74,9 +128,12 @@ looker.plugins.visualizations.add({
     const legend = document.createElement("div");
     legend.className = "lkr-legend";
 
+    const configErrorBanner = document.createElement("div");
+    configErrorBanner.className = "lkr-config-error";
+    configErrorBanner.style.display = "none";
+
     const svgWrap = document.createElement("div");
     svgWrap.style.width = "100%";
-    svgWrap.style.height = "calc(100% - 24px)";
     svgWrap.style.position = "relative";
     svgWrap.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg"></svg>`;
 
@@ -84,11 +141,12 @@ looker.plugins.visualizations.add({
     tooltip.className = "lkr-tooltip";
 
     container.appendChild(legend);
+    container.appendChild(configErrorBanner);
     container.appendChild(svgWrap);
     container.appendChild(tooltip);
     element.appendChild(container);
 
-    this._el = { container, legend, svgWrap, svg: svgWrap.querySelector("svg"), tooltip };
+    this._el = { container, legend, svgWrap, svg: svgWrap.querySelector("svg"), tooltip, configErrorBanner };
     // Sensible default palette used to auto-assign colors to metrics
     // that don't have an explicit color option set yet.
     this._palette = ["#4285F4", "#EA4335", "#FBBC04", "#34A853", "#A142F4", "#24C1E0", "#FF6D01", "#9AA0A6"];
@@ -131,12 +189,37 @@ looker.plugins.visualizations.add({
 
     const dim = dimensions[0];
 
+    // ---- Merge in "Advanced Config (JSON)" ----
+    // This is the closest equivalent to Looker's native Chart Config
+    // Editor for a custom visualization: the Chart Config Editor
+    // (cloud.google.com/looker/docs/chart-config-editor) only applies
+    // to Looker's *built-in* Highcharts-based visualization types, so
+    // it cannot be wired directly into a Custom Visualization API v2
+    // chart. Instead, this option lets a user (or an LLM, per the same
+    // GenAI workflow used to build this file) paste a raw JSON object
+    // of option overrides, giving similar "paste JSON, see it applied"
+    // flexibility.
+    let mergedConfig = Object.assign({}, config);
+    if (config.advanced_json && String(config.advanced_json).trim().length) {
+      try {
+        const parsed = JSON.parse(config.advanced_json);
+        mergedConfig = Object.assign({}, config, parsed);
+        this._el.configErrorBanner.style.display = "none";
+      } catch (e) {
+        this._el.configErrorBanner.style.display = "block";
+        this._el.configErrorBanner.textContent =
+          "Advanced Config (JSON) could not be parsed, ignoring it: " + e.message;
+      }
+    } else {
+      this._el.configErrorBanner.style.display = "none";
+    }
+
     // Resolve final color for each measure: explicit per-metric option
     // wins, otherwise fall back to the default_color option, otherwise palette.
     const colorFor = (m, i) => {
-      const perMetric = config["color_" + m.name];
+      const perMetric = mergedConfig["color_" + m.name];
       if (perMetric && perMetric[0]) return perMetric[0];
-      if (config.default_color && config.default_color[0]) return config.default_color[0];
+      if (mergedConfig.default_color && mergedConfig.default_color[0]) return mergedConfig.default_color[0];
       return this._palette[i % this._palette.length];
     };
 
@@ -152,7 +235,7 @@ looker.plugins.visualizations.add({
       };
     });
 
-    this._render(rows, dim, measures, config, colorFor);
+    this._render(rows, dim, measures, mergedConfig, colorFor);
     done();
   },
 
@@ -163,6 +246,10 @@ looker.plugins.visualizations.add({
     const { legend, svgWrap, svg, tooltip } = this._el;
     const NS = "http://www.w3.org/2000/svg";
     while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    const horizontal = config.orientation === "horizontal";
+    const showXAxis = config.show_x_axis !== false;
+    const showYAxis = config.show_y_axis !== false;
 
     // ---- Legend ----
     legend.innerHTML = "";
@@ -178,11 +265,20 @@ looker.plugins.visualizations.add({
       });
     }
 
+    // "Chart Length" — user-editable target height for the chart,
+    // independent of the tile's own auto-sizing.
     const width = svgWrap.clientWidth || 600;
-    const height = svgWrap.clientHeight || 300;
+    const height = config.chart_height ? Number(config.chart_height) : (svgWrap.clientHeight || 400);
+    svgWrap.style.height = height + "px";
     svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    svg.setAttribute("preserveAspectRatio", "none");
 
-    const margin = { top: 16, right: 16, bottom: 42, left: 56 };
+    const margin = {
+      top: 16,
+      right: horizontal ? 16 : 16,
+      bottom: showXAxis ? (horizontal ? 20 : 42) : 12,
+      left: horizontal ? 110 : (showYAxis ? 56 : 16)
+    };
     const plotW = Math.max(10, width - margin.left - margin.right);
     const plotH = Math.max(10, height - margin.top - margin.bottom);
 
@@ -196,54 +292,83 @@ looker.plugins.visualizations.add({
     g.setAttribute("transform", "translate(" + margin.left + "," + margin.top + ")");
     svg.appendChild(g);
 
-    // ---- Gridlines + Y axis ----
-    const ticks = 4;
-    for (let t = 0; t <= ticks; t++) {
-      const val = (niceMax / ticks) * t;
-      const y = plotH - (val / niceMax) * plotH;
-      const line = document.createElementNS(NS, "line");
-      line.setAttribute("class", "gridline");
-      line.setAttribute("x1", 0);
-      line.setAttribute("x2", plotW);
-      line.setAttribute("y1", y);
-      line.setAttribute("y2", y);
-      g.appendChild(line);
+    // ---- Value axis (gridlines + tick labels) ----
+    if (showYAxis) {
+      const ticks = 4;
+      for (let t = 0; t <= ticks; t++) {
+        const val = (niceMax / ticks) * t;
 
-      const label = document.createElementNS(NS, "text");
-      label.setAttribute("class", "axis-label");
-      label.setAttribute("x", -8);
-      label.setAttribute("y", y + 3);
-      label.setAttribute("text-anchor", "end");
-      label.textContent = this._formatNum(val);
-      g.appendChild(label);
+        if (!horizontal) {
+          const y = plotH - (val / niceMax) * plotH;
+          const line = document.createElementNS(NS, "line");
+          line.setAttribute("class", "gridline");
+          line.setAttribute("x1", 0);
+          line.setAttribute("x2", plotW);
+          line.setAttribute("y1", y);
+          line.setAttribute("y2", y);
+          g.appendChild(line);
+
+          const label = document.createElementNS(NS, "text");
+          label.setAttribute("class", "axis-label");
+          label.setAttribute("x", -8);
+          label.setAttribute("y", y + 3);
+          label.setAttribute("text-anchor", "end");
+          label.textContent = this._formatNum(val);
+          g.appendChild(label);
+        } else {
+          const x = (val / niceMax) * plotW;
+          const line = document.createElementNS(NS, "line");
+          line.setAttribute("class", "gridline");
+          line.setAttribute("x1", x);
+          line.setAttribute("x2", x);
+          line.setAttribute("y1", 0);
+          line.setAttribute("y2", plotH);
+          g.appendChild(line);
+
+          const label = document.createElementNS(NS, "text");
+          label.setAttribute("class", "axis-label");
+          label.setAttribute("x", x);
+          label.setAttribute("y", plotH + 14);
+          label.setAttribute("text-anchor", "middle");
+          label.textContent = this._formatNum(val);
+          g.appendChild(label);
+        }
+      }
     }
 
     // ---- Bars ----
     const groupGapPct = (config.bar_gap != null ? config.bar_gap : 30) / 100;
-    const groupWidth = plotW / rows.length;
-    const groupPadding = groupWidth * groupGapPct;
-    const innerWidth = Math.max(1, groupWidth - groupPadding);
-    const barWidth = innerWidth / measures.length;
+    const crossAxisLen = horizontal ? plotH : plotW;
+    const groupSize = crossAxisLen / rows.length;
+    const groupPadding = groupSize * groupGapPct;
+    const innerSize = Math.max(1, groupSize - groupPadding);
+    const barThickness = innerSize / measures.length;
 
     rows.forEach((row, ri) => {
-      const groupX = ri * groupWidth + groupPadding / 2;
+      const groupStart = ri * groupSize + groupPadding / 2;
 
       row.values.forEach((v, mi) => {
         const val = typeof v.value === "number" ? v.value : 0;
-        const barH = (val / niceMax) * plotH;
-        const x = groupX + mi * barWidth;
-        const y = plotH - barH;
+        const barLen = (val / niceMax) * (horizontal ? plotW : plotH);
+        const crossPos = groupStart + mi * barThickness;
 
         const rect = document.createElementNS(NS, "rect");
         rect.setAttribute("class", "bar");
-        rect.setAttribute("x", x + barWidth * 0.08);
-        rect.setAttribute("y", y);
-        rect.setAttribute("width", Math.max(1, barWidth * 0.84));
-        rect.setAttribute("height", Math.max(0, barH));
         rect.setAttribute("fill", colorFor(v.measure, mi));
         rect.setAttribute("rx", 2);
 
-        const vis = this;
+        if (!horizontal) {
+          rect.setAttribute("x", crossPos + barThickness * 0.08);
+          rect.setAttribute("y", plotH - barLen);
+          rect.setAttribute("width", Math.max(1, barThickness * 0.84));
+          rect.setAttribute("height", Math.max(0, barLen));
+        } else {
+          rect.setAttribute("x", 0);
+          rect.setAttribute("y", crossPos + barThickness * 0.08);
+          rect.setAttribute("width", Math.max(0, barLen));
+          rect.setAttribute("height", Math.max(1, barThickness * 0.84));
+        }
+
         rect.addEventListener("mousemove", (evt) => {
           tooltip.style.display = "block";
           tooltip.style.left = evt.offsetX + "px";
@@ -266,28 +391,50 @@ looker.plugins.visualizations.add({
         if (config.show_labels !== false && val > 0) {
           const lbl = document.createElementNS(NS, "text");
           lbl.setAttribute("class", "value-label");
-          lbl.setAttribute("x", x + barWidth / 2);
-          lbl.setAttribute("y", y - 4);
+          if (!horizontal) {
+            lbl.setAttribute("x", crossPos + barThickness / 2);
+            lbl.setAttribute("y", plotH - barLen - 4);
+          } else {
+            lbl.setAttribute("x", barLen + 4);
+            lbl.setAttribute("y", crossPos + barThickness / 2 + 3);
+            lbl.setAttribute("text-anchor", "start");
+          }
           lbl.textContent = this._formatNum(val);
           g.appendChild(lbl);
         }
       });
 
-      const dimLabel = document.createElementNS(NS, "text");
-      dimLabel.setAttribute("class", "dim-label");
-      dimLabel.setAttribute("x", groupX + innerWidth / 2);
-      dimLabel.setAttribute("y", plotH + 18);
-      dimLabel.textContent = LookerCharts.Utils.textForCell(row.dimCell);
-      g.appendChild(dimLabel);
+      // ---- Dimension axis labels ----
+      if (showXAxis) {
+        const dimLabel = document.createElementNS(NS, "text");
+        dimLabel.setAttribute("class", "dim-label");
+        if (!horizontal) {
+          dimLabel.setAttribute("x", groupStart + innerSize / 2);
+          dimLabel.setAttribute("y", plotH + 18);
+        } else {
+          dimLabel.setAttribute("x", -8);
+          dimLabel.setAttribute("y", groupStart + innerSize / 2 + 3);
+          dimLabel.setAttribute("text-anchor", "end");
+        }
+        dimLabel.textContent = LookerCharts.Utils.textForCell(row.dimCell);
+        g.appendChild(dimLabel);
+      }
     });
 
     // Baseline
     const baseline = document.createElementNS(NS, "line");
     baseline.setAttribute("class", "gridline");
-    baseline.setAttribute("x1", 0);
-    baseline.setAttribute("x2", plotW);
-    baseline.setAttribute("y1", plotH);
-    baseline.setAttribute("y2", plotH);
+    if (!horizontal) {
+      baseline.setAttribute("x1", 0);
+      baseline.setAttribute("x2", plotW);
+      baseline.setAttribute("y1", plotH);
+      baseline.setAttribute("y2", plotH);
+    } else {
+      baseline.setAttribute("x1", 0);
+      baseline.setAttribute("x2", 0);
+      baseline.setAttribute("y1", 0);
+      baseline.setAttribute("y2", plotH);
+    }
     g.appendChild(baseline);
   },
 
