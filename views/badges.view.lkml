@@ -29,6 +29,7 @@ view: badges {
   }
 
   dimension: id {
+    primary_key: yes
     type: number
     label: "ID da Medalha"
     description: "ID da medalha"
