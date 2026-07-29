@@ -141,4 +141,9 @@ view: stackoverflow_posts {
     type: count
     drill_fields: [owner_display_name, last_editor_display_name]
   }
+  measure: total_title {
+    type: count_distinct
+    sql: ${title};;
+    drill_fields: [creation_year,creation_date]
+  }
 }
